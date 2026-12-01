@@ -84,21 +84,22 @@ class MultiTurnBatchProcessor:
         return self.batch_input_file.id is not None
     
     def get_batch_result(self):
-        while not self.is_completed():
+        # * stop polling on any terminal status, not only "completed"
+        while True:
+            batch = self.client.batches.retrieve(self.batch_id)
+            print(f"Current batch status of {self.batch_id}: {batch.status}")
+            if batch.status in ("completed", "failed", "expired", "cancelled"):
+                break
             time.sleep(10)
-        batch = self.client.batches.retrieve(self.batch_id)
+        # * a batch can have both files: failed requests go to the error file, the rest to the output file
         if batch.error_file_id is not None:
             print(f"There is an error in the batch! {self.client.files.content(batch.error_file_id).text}")
-            return None
-        elif batch.output_file_id is not None:
-            self.output_file_id = batch.output_file_id
-            batch_result = self.client.files.content(self.output_file_id).text # * jsonl style
-            batch_result = [json.loads(line) for line in batch_result.split("\n") if line]
-            
-            return batch_result
-        else:
-            print("There is no output file in the batch!")
-            return None
+        if batch.output_file_id is None:
+            raise RuntimeError(f"Batch {self.batch_id} ended with status '{batch.status}' and no output file: {batch.errors}")
+        self.output_file_id = batch.output_file_id
+        batch_result = self.client.files.content(self.output_file_id).text # * jsonl style
+        batch_result = [json.loads(line) for line in batch_result.split("\n") if line]
+        return batch_result
         
     def execute_one_turn(self):
         self.create_batch()
